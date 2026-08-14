@@ -13,6 +13,7 @@ const COLORS = [
   '#e57373', // Z - red
   '#7986cb', // J - indigo
   '#ffb74d', // L - orange
+  '#b0bec5', // NUT - metal
 ];
 
 const PIECES = [
@@ -24,7 +25,13 @@ const PIECES = [
   [[5,5,0],[0,5,5],[0,0,0]],                  // Z
   [[6,0,0],[6,6,6],[0,0,0]],                  // J
   [[0,0,7],[7,7,7],[0,0,0]],                  // L
+  [[8,8,8],[8,0,8],[8,8,8]],                  // NUT - 3x3 ring, hollow center
 ];
+
+// The nut's center hole can never be filled: it locks with an enclosed gap that
+// blocks the row from clearing. Kept rare so it stays a challenge, not a wall.
+const NUT_TYPE = 8;
+const NUT_CHANCE = 0.1;
 
 const LINE_SCORES = [0, 100, 300, 500, 800];
 
@@ -47,7 +54,7 @@ function createBoard() {
 }
 
 function randomPiece() {
-  const type = Math.floor(Math.random() * 7) + 1;
+  const type = Math.random() < NUT_CHANCE ? NUT_TYPE : Math.floor(Math.random() * 7) + 1;
   const shape = PIECES[type].map(row => [...row]);
   return { type, shape, x: Math.floor(COLS / 2) - Math.floor(shape[0].length / 2), y: 0 };
 }
@@ -168,6 +175,33 @@ function drawBlock(context, x, y, colorIndex, size, alpha) {
   context.globalAlpha = 1;
 }
 
+// The hole is a real empty cell; draw it dark with a bored-metal rim so it
+// reads as a hole and not as a solid block.
+function drawNutHole(context, x, y, size, alpha) {
+  const cx = x * size + size / 2;
+  const cy = y * size + size / 2;
+  context.globalAlpha = alpha ?? 1;
+  context.beginPath();
+  context.arc(cx, cy, size * 0.46, 0, Math.PI * 2);
+  context.fillStyle = '#14141d';
+  context.fill();
+  context.strokeStyle = 'rgba(255,255,255,0.22)';
+  context.lineWidth = 2;
+  context.stroke();
+  context.globalAlpha = 1;
+}
+
+// A locked nut leaves no marker in the board, so recover the hole from the
+// pattern: an empty cell fully ringed by nut cells.
+function isNutHole(r, c) {
+  if (board[r][c] !== 0) return false;
+  if (r === 0 || r === ROWS - 1 || c === 0 || c === COLS - 1) return false;
+  for (let dr = -1; dr <= 1; dr++)
+    for (let dc = -1; dc <= 1; dc++)
+      if ((dr || dc) && board[r + dr][c + dc] !== NUT_TYPE) return false;
+  return true;
+}
+
 function drawGrid() {
   ctx.strokeStyle = '#22222e';
   ctx.lineWidth = 0.5;
@@ -194,17 +228,31 @@ function draw() {
     for (let c = 0; c < COLS; c++)
       drawBlock(ctx, c, r, board[r][c], BLOCK);
 
+  // holes left behind by locked nuts
+  for (let r = 0; r < ROWS; r++)
+    for (let c = 0; c < COLS; c++)
+      if (isNutHole(r, c)) drawNutHole(ctx, c, r, BLOCK);
+
   // ghost
   const gy = ghostY();
   for (let r = 0; r < current.shape.length; r++)
     for (let c = 0; c < current.shape[r].length; c++)
       if (current.shape[r][c])
         drawBlock(ctx, current.x + c, gy + r, current.shape[r][c], BLOCK, 0.2);
+  if (current.type === NUT_TYPE) drawFallingHole(current.x + 1, gy + 1, 0.2);
 
   // current piece
   for (let r = 0; r < current.shape.length; r++)
     for (let c = 0; c < current.shape[r].length; c++)
       drawBlock(ctx, current.x + c, current.y + r, current.shape[r][c], BLOCK);
+  if (current.type === NUT_TYPE) drawFallingHole(current.x + 1, current.y + 1);
+}
+
+// The hole is a pass-through cell, so it can float over already-locked blocks;
+// don't paint over them while the nut is still falling.
+function drawFallingHole(x, y, alpha) {
+  if (y < 0 || y >= ROWS || board[y][x]) return;
+  drawNutHole(ctx, x, y, BLOCK, alpha);
 }
 
 function drawNext() {
@@ -216,6 +264,7 @@ function drawNext() {
   for (let r = 0; r < shape.length; r++)
     for (let c = 0; c < shape[r].length; c++)
       drawBlock(nextCtx, offX + c, offY + r, shape[r][c], NB);
+  if (next.type === NUT_TYPE) drawNutHole(nextCtx, offX + 1, offY + 1, NB);
 }
 
 function endGame() {
